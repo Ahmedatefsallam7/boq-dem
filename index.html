@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>متابعة تعديلات الكميات</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+:root{--bg:#eef2f5;--card:#fff;--ink:#142433;--mut:#566777;--line:#cfd8e0;--acc:#0b5c8c;--on:#fff;--add:#dcf2e3;--del:#fbe0de;--chg:#fff0c9;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0);padding-bottom:env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1a24;--card:#172532;--ink:#e6eef4;--mut:#9db0c0;--line:#2e4356;--acc:#6cc0ee;--on:#0f1a24;--add:#173d29;--del:#4a2523;--chg:#463a14;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0f1a24;--card:#172532;--ink:#e6eef4;--mut:#9db0c0;--line:#2e4356;--acc:#6cc0ee;--on:#0f1a24;--add:#173d29;--del:#4a2523;--chg:#463a14;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 "Segoe UI",Tahoma,sans-serif}
+main{max-width:900px;margin:auto;padding:20px 14px}
+h1{margin:0;font-size:1.6rem}h2{font-size:1.1rem;margin:0 0 8px}
+p{margin:4px 0;color:var(--mut)}
+section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px;margin-top:14px}
+button,.file,input[type=text]{font:inherit;padding:7px 12px;border-radius:6px;border:1px solid var(--acc);background:var(--card);color:var(--ink)}
+button{background:var(--acc);color:var(--on);cursor:pointer}
+button:disabled{opacity:.4;cursor:default}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}
+.file{cursor:pointer}.file input{display:block;max-width:220px;font-size:.8rem}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:.9rem;white-space:nowrap}
+th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:right}
+.added{background:var(--add)}.removed{background:var(--del)}.changed{background:var(--chg)}
+.total{font-size:1.5rem;font-weight:700;color:var(--ink)}
+#err{color:var(--ink);background:var(--del);padding:8px;border-radius:6px;margin-top:8px}
+#err:empty{display:none}
+</style>
+</head>
+<body>
+<main>
+<h1>متابعة تعديلات الكميات</h1>
+<p>نسخة تجريبية ببيانات مثال. ملفاتك بتتقري على جهازك، والبيانات بتتحفظ في المتصفح ده بس.</p>
+<section>
+<h2>١. ارفع النسختين</h2>
+<p>ملف Excel أو CSV، أول صف فيه العناوين: الكود، البيان، الوحدة، الكمية، السعر</p>
+<div class="row">
+<label class="file">النسخة القديمة R0<input type="file" id="f0" accept=".xlsx,.xls,.csv"></label>
+<label class="file">النسخة المعدلة R1<input type="file" id="f1" accept=".xlsx,.xls,.csv"></label>
+<button id="reset">رجّع بيانات المثال</button>
+</div>
+<div id="err" role="alert"></div>
+</section>
+<section>
+<h2>٢. الفرق بين R0 و R1</h2>
+<div id="sum"></div>
+<div class="scroll"><table id="tbl"></table></div>
+</section>
+<section>
+<h2>٣. اعتماد وتسليم R1</h2>
+<div class="row"><input type="text" id="who" placeholder="اسم اللي بيعتمد"><button id="approve">اعتمد R1</button></div>
+<div class="row"><input type="text" id="sub" placeholder="اسم المقاول"><button id="send">سجّل الإرسال</button><button id="ack">محاكاة: المقاول أكد الاستلام</button></div>
+<p id="status"></p>
+</section>
+<section>
+<h2>سجل المتابعة</h2>
+<div class="scroll"><table id="log"></table></div>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id),KEY='boqdemo1';
+const rows=s=>s.split(';').map(l=>{const [code,desc,unit,qty,rate]=l.split(',');return{code,desc,unit,qty:+qty,rate:+rate}});
+const fresh=()=>({r0:rows('A01,دولاب مطبخ علوي,م.ط,12,3500;A02,دولاب مطبخ سفلي,م.ط,10,4200;B01,رخامة مطبخ,م²,8,2800;C01,أرضيات استاتيك عادية,م²,60,450;D01,باب خشب,عدد,6,5200'),
+r1:rows('A01,دولاب مطبخ علوي,م.ط,14,3500;A02,دولاب مطبخ سفلي,م.ط,10,4200;B01,رخامة مطبخ,م²,8,3000;C02,أرضيات أنتيستاتيك,م²,60,620;D01,باب خشب,عدد,6,5200;E01,إضاءة LED,م.ط,15,180'),by:'',sub:'',ack:false,log:[]});
+let S=fresh();
+try{const x=JSON.parse(localStorage.getItem(KEY));if(x&&x.r0)S=x}catch(e){}
+const esc=v=>String(v).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const n=v=>v.toLocaleString('en-US',{maximumFractionDigits:2});
+const note=t=>S.log.unshift([new Date().toLocaleString('en-GB'),t]);
+const COLS={code:['code','الكود','كود'],desc:['description','desc','البيان','الوصف'],unit:['unit','الوحدة'],qty:['qty','quantity','الكمية'],rate:['rate','price','السعر','الفئة']};
+async function read(file){
+  const csv=/\.csv$/i.test(file.name);
+  const wb=XLSX.read(csv?await file.text():await file.arrayBuffer(),{type:csv?'string':'array',raw:csv});
+  const data=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{defval:''});
+  if(!data.length)throw Error('الملف فاضي.');
+  const seen=new Set();
+  return data.map((r,i)=>{
+    const o={},keys=Object.keys(r);
+    for(const k in COLS){const h=keys.find(h=>COLS[k].includes(h.trim().toLowerCase()));
+      if(!h&&['code','qty','rate'].includes(k))throw Error('عمود ناقص: '+COLS[k][1]);
+      o[k]=h?String(r[h]).trim():''}
+    for(const k of ['qty','rate']){const v=Number(o[k].replace(/,/g,''));
+      if(o[k]===''||!isFinite(v))throw Error('رقم غير صحيح في الصف '+(i+2));o[k]=v}
+    if(!o.code||seen.has(o.code))throw Error('كود فاضي أو متكرر في الصف '+(i+2));
+    seen.add(o.code);return o});
+}
+function diff(){
+  const a=new Map(S.r0.map(x=>[x.code,x])),b=new Map(S.r1.map(x=>[x.code,x]));
+  return [...new Set([...a.keys(),...b.keys()])].map(c=>{
+    const o=a.get(c),w=b.get(c),ov=o?o.qty*o.rate:0,nv=w?w.qty*w.rate:0;
+    const type=!o?'added':!w?'removed':['desc','unit','qty','rate'].some(k=>o[k]!==w[k])?'changed':'same';
+    return{c,o,w,type,d:nv-ov,ov,nv}});
+}
+function render(){
+  const d=diff(),sum=k=>d.reduce((t,x)=>t+x[k],0),T=sum('d');
+  const L={added:'مضاف',removed:'محذوف',changed:'اتغير',same:'زي ما هو'};
+  const pair=(x,k)=>{const o=x.o?.[k],w=x.w?.[k],f=v=>v===undefined?'—':typeof v=='number'?n(v):esc(v);return o===w?f(w):x.type=='changed'?f(o)+' ← '+f(w):f(w??o)};
+  $('sum').innerHTML=`<div class="total">فرق التكلفة: <bdi dir="ltr">${T>0?'+':''}${n(T)}</bdi> ج.م</div><p>الإجمالي من ${n(sum('ov'))} إلى ${n(sum('nv'))}</p>`;
+  $('tbl').innerHTML='<tr><th>الكود<th>البيان<th>الوحدة<th>الكمية<th>السعر<th>فرق القيمة<th>الحالة</tr>'+d.map(x=>`<tr class="${x.type}"><td>${esc(x.c)}<td>${pair(x,'desc')}<td>${pair(x,'unit')}<td>${pair(x,'qty')}<td>${pair(x,'rate')}<td><bdi dir="ltr">${n(x.d)}</bdi><td>${L[x.type]}</tr>`).join('');
+  $('approve').disabled=!!S.by;$('send').disabled=!S.by||!!S.sub;$('ack').disabled=!S.sub||S.ack;
+  $('status').textContent=!S.by?'R1 في انتظار الاعتماد.':!S.sub?'اعتمدها '+S.by+'. لسه متبعتتش.':S.ack?S.sub+' أكد استلام R1.':'اتبعتت لـ '+S.sub+'، ومستنيين تأكيده.';
+  $('log').innerHTML=S.log.length?S.log.map(l=>`<tr><td>${esc(l[0])}<td>${esc(l[1])}</tr>`).join(''):'<tr><td>لسه مفيش حركات. ابدأ باعتماد R1.</tr>';
+  try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
+}
+for(const i of [0,1])$('f'+i).onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  try{S['r'+i]=await read(f);S.by='';S.sub='';S.ack=false;note('اترفع ملف R'+i+': '+f.name);$('err').textContent=''}
+  catch(x){$('err').textContent='الملف مترفعش. '+x.message}
+  e.target.value='';render();
+};
+$('approve').onclick=()=>{const v=$('who').value.trim();if(!v){$('who').focus();return}S.by=v;note(v+' اعتمد R1');render()};
+$('send').onclick=()=>{const v=$('sub').value.trim();if(!v){$('sub').focus();return}S.sub=v;note('اتسجل إرسال R1 لـ '+v);render()};
+$('ack').onclick=()=>{S.ack=true;note(S.sub+' أكد الاستلام (محاكاة)');render()};
+$('reset').onclick=()=>{S=fresh();$('who').value=$('sub').value='';$('err').textContent='';render()};
+render();
+</script>
+</body>
+</html>
